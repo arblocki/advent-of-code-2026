@@ -9,6 +9,8 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspa
 
 from utils import get_input
 
+sys.setrecursionlimit(100000) 
+
 input = get_input(__file__)
 lines = input.splitlines()
 
@@ -111,152 +113,122 @@ def inferTiles():
                 markTile(openTiles, row, col)
     return done
 
-def findCandidateTiles(tileList):
+OPPOSITE = {'U': 'D', 'D': 'U', 'L': 'R', 'R': 'L'}
+DELTA = {'U': (-1, 0), 'R': (0, 1), 'D': (1, 0), 'L': (0, -1)}
+
+# which shapes could go at (row, col) given what's around it
+def findCandidateTiles(currMap, row, col):
     candidates = []
-    if tileList[0]:
-        if tileList[1]:
-            candidates.append('L')
-        if tileList[2]:
-            candidates.append('|')
-        if tileList[3]:
-            candidates.append('J')
-    if tileList[1]:
-        if tileList[2]:
-            candidates.append('F')
-        if tileList[3]:
-            candidates.append('-')
-    if tileList[2]:
-        if tileList[3]:
-            candidates.append('7')
+    for shape in SEARCH_MAP:
+        good = True
+        for d in 'URDL':
+            r = row + DELTA[d][0]
+            c = col + DELTA[d][1]
+            wants = d in SEARCH_MAP[shape]
+            if r < 0 or c < 0 or r >= numRows or c >= numCols or currMap[r][c] == '#':
+                if wants:
+                    good = False
+                    break
+                continue
+            other = currMap[r][c]
+            if other == '.':
+                continue
+            # neighbor is already a trace, does it point at us?
+            if (OPPOSITE[d] in SEARCH_MAP[other]) != wants:
+                good = False
+                break
+        if good:
+            candidates.append(shape)
     return candidates
 
+# walk the chain from this tile, if it comes back around to us its a loop
+def containsLoop(currMap, row, col):
+    start = (row, col)
+    prev = None
+    curr = start
+    length = 0
+    while True:
+        length += 1
+        nextCell = None
+        for d in SEARCH_MAP[currMap[curr[0]][curr[1]]]:
+            r = curr[0] + DELTA[d][0]
+            c = curr[1] + DELTA[d][1]
+            if (r, c) == prev:
+                continue
+            nextCell = (r, c)
+            break
+        if currMap[nextCell[0]][nextCell[1]] == '.':
+            return None
+        if nextCell == start:
+            return length
+        prev = curr
+        curr = nextCell
+        # NOTE: if both neighbors are the same tile this breaks, shouldnt happen tho
+
+# set whatever tiles we're forced to set, returns False if we hit a dead end
+def propagate(currMap, queue):
+    while len(queue):
+        row, col = queue.pop()
+        if currMap[row][col] != '.':
+            continue
+        candidates = findCandidateTiles(currMap, row, col)
+        if len(candidates) == 0:
+            return False
+        if len(candidates) > 1:
+            continue
+        currMap[row][col] = candidates[0]
+        lenLoop = containsLoop(currMap, row, col)
+        if lenLoop and lenLoop < numTiles:
+            return False
+        for d in 'URDL':
+            r = row + DELTA[d][0]
+            c = col + DELTA[d][1]
+            if 0 <= r < numRows and 0 <= c < numCols and currMap[r][c] == '.':
+                queue.append((r, c))
+    return True
+
+def pickTile(currMap):
+    # prefer a tile that's right next to a trace pointing at it, those have fewer options
+    fallback = None
+    for row in range(numRows):
+        for col in range(numCols):
+            if currMap[row][col] != '.':
+                continue
+            if fallback is None:
+                fallback = (row, col)
+            for d in 'URDL':
+                r = row + DELTA[d][0]
+                c = col + DELTA[d][1]
+                if 0 <= r < numRows and 0 <= c < numCols and currMap[r][c] in OPEN_CONNECTIONS[OPPOSITE[d]] and False:
+                    pass
+                if 0 <= r < numRows and 0 <= c < numCols and currMap[r][c] in SEARCH_MAP and OPPOSITE[d] in SEARCH_MAP[currMap[r][c]]:
+                    return (row, col)
+    return fallback
+
 def guessTiles(currMap, depth=0):
-    coords = next(
-        ((r, c) for r, row in enumerate(currMap) for c, char in enumerate(row) if char == '.'),
-        None
-    )
-    if coords:
-        row, col = coords
-        # 0 means can't connect, 1 means can
-        # up right down left
-        openTiles = [0, 0, 0, 0]
-        knownTiles = [0, 0, 0, 0]
-        if row > 0 and \
-            (currMap[row-1][col] in OPEN_CONNECTIONS['U'] or currMap[row-1][col] == '.'):
-                openTiles[0] = 1
-                if currMap[row-1][col] in OPEN_CONNECTIONS['U']:
-                    knownTiles[0] = 1
-        if col < numCols-1 and \
-            (currMap[row][col+1] in OPEN_CONNECTIONS['R'] or currMap[row][col+1] == '.'):
-                openTiles[1] = 1
-                if currMap[row][col+1] in OPEN_CONNECTIONS['R']:
-                    knownTiles[1] = 1
-        if row < numRows-1 and \
-            (currMap[row+1][col] in OPEN_CONNECTIONS['D'] or currMap[row+1][col] == '.'):
-                openTiles[2] = 1
-                if currMap[row+1][col] in OPEN_CONNECTIONS['D']:
-                    knownTiles[2] = 1
-        if col > 0 and \
-            (currMap[row][col-1] in OPEN_CONNECTIONS['L'] or currMap[row+1][col] == '.'):
-                openTiles[3] = 1
-                if currMap[row][col-1] in OPEN_CONNECTIONS['L']:
-                    knownTiles[3] = 1
-
-        candidates = []
-        if sum(knownTiles) > 2:
-            return None
-        if sum(knownTiles) == 2:
-            candidates = findCandidateTiles(knownTiles)
-        if sum(openTiles) >= 2:
-            candidates = findCandidateTiles(openTiles)
-        else:
-            return None
-
-        for candidate in candidates:
-            newMap = copy.deepcopy(currMap)
-            print(f'({depth}) \tsetting ({row}, {col}) to {candidate}')
-            newMap[row][col] = candidate
-            lenLoop = containsLoop(newMap, row, col)
-            if lenLoop and lenLoop < numTiles:
-                return None
-            res = guessTiles(newMap, depth+1)
-            if res:
-                return res
-        return None
-    else:
-        if isLoop(currMap):
-            return currMap
-
-def isLoop(currMap):
-    print()
-    print(f'checking for loop:')
-    for line in currMap:
-        print(''.join(line))
-    queue = [(0, 0)]
-    visited = set()
-    while len(queue):
-        next = queue.pop(0)
-        row, col = next   
-        if row > 0 and currMap[row-1][col] in OPEN_CONNECTIONS['U'] and \
-            (row-1, col) not in visited:
-            visited.add((row-1, col))
-            queue.append((row-1, col))
-        elif col < numCols-1 and currMap[row][col+1] in OPEN_CONNECTIONS['R'] and \
-            (row, col+1) not in visited:
-            visited.add((row, col+1))
-            queue.append((row, col+1))
-        elif row < numRows-1 and currMap[row+1][col] in OPEN_CONNECTIONS['D'] and \
-            (row+1, col) not in visited:
-            visited.add((row+1, col))
-            queue.append((row+1, col))
-        elif col > 0 and currMap[row][col-1] in OPEN_CONNECTIONS['L'] and \
-            (row, col-1) not in visited:
-            visited.add((row, col-1))
-            queue.append((row, col-1))
-    return len(visited) == numTiles
-
-def containsLoop(currMap, rowSearch, colSearch):
-    visited = set()
-    containsLoop = True
-    queue = [(rowSearch, colSearch)]
-    while len(queue):
-        next = queue.pop(0)
-        row, col = next
-        searchDirections = SEARCH_MAP[currMap[row][col]]
-        for direction in searchDirections:
-            match direction:
-                case 'U':
-                    up = map[row-1][col]
-                    if up == '.':
-                        return None
-                    elif (row-1, col) not in visited:
-                        visited.add((row-1, col))
-                        queue.append((row-1, col))
-                case 'R':
-                    right = map[row][col+1]
-                    if right == '.':
-                        return None
-                    elif (row, col+1) not in visited:
-                        visited.add((row, col+1))
-                        queue.append((row, col+1))
-                case 'D':
-                    down = map[row+1][col]
-                    if down == '.':
-                        return None
-                    elif (row+1, col) not in visited:
-                        visited.add((row+1, col))
-                        queue.append((row+1, col))
-                case 'L':
-                    left = map[row][col-1]
-                    if left == '.':
-                        return None
-                    elif (row, col-1) not in visited:
-                        visited.add((row, col-1))
-                        queue.append((row, col-1))
-    if containsLoop:
-        return len(visited)
+    coords = pickTile(currMap)
+    if coords is None:
+        return currMap
+    row, col = coords
+    # print(f'({depth}) guessing ({row}, {col})')
+    for candidate in findCandidateTiles(currMap, row, col):
+        newMap = [line[:] for line in currMap]
+        newMap[row][col] = candidate
+        lenLoop = containsLoop(newMap, row, col)
+        if lenLoop and lenLoop < numTiles:
+            continue
+        queue = []
+        for d in 'URDL':
+            r = row + DELTA[d][0]
+            c = col + DELTA[d][1]
+            if 0 <= r < numRows and 0 <= c < numCols and newMap[r][c] == '.':
+                queue.append((r, c))
+        if not propagate(newMap, queue):
+            continue
+        res = guessTiles(newMap, depth+1)
+        if res:
+            return res
     return None
-    
 
 def scoreTiles(scoreMap):
     score = 0
@@ -280,6 +252,9 @@ def part2():
     done = False
     while not done:
         done = inferTiles()
+    # do the forced stuff everywhere first
+    allTiles = [(r, c) for r in range(numRows) for c in range(numCols) if map[r][c] == '.']
+    propagate(map, allTiles)
     loopMap = guessTiles(map)
     if loopMap:
         print()
